@@ -1,100 +1,87 @@
 
 import spacy
 
-# Load the English NLP model
 nlp = spacy.load("en_core_web_sm")
 
 
 def extract_claims(text):
     """
-    Extract individual factual claims from an LLM-generated response.
-
-    Currently supports:
-    1. Individual sentences.
-    2. Coordinated clauses joined by conjunctions.
+    Extract individual claims from input text.
+    Handles sentence splitting and basic coordinated clauses.
     """
-
-    if not text or not text.strip():
-        return []
 
     doc = nlp(text)
     claims = []
 
     for sentence in doc.sents:
 
-        # Find a coordinated clause
-        second_clause = next(
-            (
-                token for token in sentence
-                if token.dep_ == "conj"
-                and token.i > sentence.start
-            ),
-            None
+        sentence_claims = []
+        split_position = None
+        second_clause_start = None
+
+        # Identify coordinated independent clauses
+        for token in sentence:
+
+            if token.dep_ == "conj" and token.pos_ in ("VERB", "AUX"):
+
+                subjects = [
+                    child for child in token.children
+                    if child.dep_ in ("nsubj", "nsubjpass")
+                ]
+
+                if not subjects:
+                    continue
+
+                subject = subjects[0]
+
+                conjunctions = [
+                    child for child in token.head.children
+                    if child.dep_ == "cc"
+                    and child.i < subject.i
+                    and child.i > token.head.i
+                ]
+
+                if conjunctions:
+                    split_position = conjunctions[0].i
+                    second_clause_start = subject.left_edge.i
+                    break
+
+        if split_position is not None:
+
+            first_claim = doc[
+                sentence.start:split_position
+            ].text.strip(" ,")
+
+            second_claim = doc[
+                second_clause_start:sentence.end
+            ].text.strip(" ,")
+
+            if first_claim:
+                sentence_claims.append(first_claim)
+
+            if second_claim:
+                sentence_claims.append(second_claim)
+
+        else:
+            sentence_claims.append(sentence.text.strip())
+
+        claims.extend(
+            claim for claim in sentence_claims if claim
         )
-
-        # If no coordinated clause is found,
-        # keep the complete sentence as one claim.
-        if second_clause is None:
-            claims.append(sentence.text.strip())
-            continue
-
-        # Find the subject of the second clause
-        subject = next(
-            (
-                token for token in sentence
-                if token.dep_ in ("nsubj", "nsubjpass", "compound")
-                and token.i < second_clause.i
-                and token.head == second_clause
-            ),
-            None
-        )
-
-        # If the subject cannot be identified,
-        # retain the original sentence.
-        if subject is None:
-            claims.append(sentence.text.strip())
-            continue
-
-        split_position = subject.left_edge.idx
-
-        # Extract the first claim
-        first_claim = text[
-            sentence.start_char:split_position
-        ].strip()
-
-        first_claim = first_claim.removesuffix(", and").strip()
-        first_claim = first_claim.removesuffix(",").strip()
-
-        # Extract the second claim
-        second_claim = text[
-            split_position:sentence.end_char
-        ].strip().lstrip(",;")
-
-        if first_claim:
-            claims.append(first_claim.rstrip(".") + ".")
-
-        if second_claim:
-            claims.append(second_claim.rstrip(".") + ".")
-
-    # Capitalize the first letter of each claim
-    claims = [
-        claim[0].upper() + claim[1:]
-        for claim in claims if claim
-    ]
 
     return claims
 
 
 if __name__ == "__main__":
 
-    sample_response = """
-    India is a country in Asia, and New Delhi is its capital.
-    The Earth revolves around the Sun, and the Moon revolves around the Earth. Water boils at 100 degrees Celsius at sea level.
-    """
+    sample_text = (
+        "India is a country in Asia, "
+        "and New Delhi is its capital."
+    )
 
-    claims = extract_claims(sample_response)
+    extracted_claims = extract_claims(sample_text)
 
-    print("Extracted Atomic Claims:")
+    print("\nEXTRACTED CLAIMS")
 
-    for index, claim in enumerate(claims, start=1):
+    for index, claim in enumerate(extracted_claims, start=1):
         print(f"{index}. {claim}")
