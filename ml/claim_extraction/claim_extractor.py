@@ -89,8 +89,7 @@ if __name__ == "__main__":
 
     sample_response = """
     India is a country in Asia, and New Delhi is its capital.
-    The Earth revolves around the Sun, and the Moon revolves around the Earth.
-    Water boils at 100 degrees Celsius at sea level.
+    The Earth revolves around the Sun, and the Moon revolves around the Earth. Water boils at 100 degrees Celsius at sea level.
     """
 
     claims = extract_claims(sample_response)
