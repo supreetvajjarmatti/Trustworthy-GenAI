@@ -176,11 +176,13 @@ def run_verification(claim):
     print("AGGREGATED VERIFICATION SCORES")
     print("-" * 65)
 
-    print("Support Score:", result.get("support_score", 0.0))
     print(
-        "Contradiction Score:",
-        result.get("contradiction_score", 0.0)
-    )
+    "Support Score:",
+    f"{result['support_score'] * 100:.2f}%")
+
+    print(
+    "Contradiction Score:",
+    f"{result['contradiction_score'] * 100:.2f}%")
 
     if "best_supporting_sentence" in result:
         print("\nBEST SUPPORTING EVIDENCE")
@@ -219,6 +221,6 @@ def run_verification(claim):
 
 if __name__ == "__main__":
 
-    sample_claim = "The Earth revolves around the Sun."
+    sample_claim = "Python is a low-level programming language."
 
     run_verification(sample_claim)

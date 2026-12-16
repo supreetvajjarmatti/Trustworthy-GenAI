@@ -4,20 +4,69 @@ def analyze_evidence_conflicts(verification_result):
     conflicts = []
 
     evidence_list = verification_result.get("evidence", [])
+    claim = verification_result.get("claim", "").lower()
+
+    language_level_terms = [
+        "high-level",
+        "high level",
+        "low-level",
+        "low level"
+    ]
+
+    hardware_context_terms = [
+        "low-level hardware",
+        "low level hardware",
+        "hardware access",
+        "access to hardware",
+        "hardware modules",
+        "microcontroller"
+    ]
+
+    claim_has_language_level = any(
+        term in claim for term in language_level_terms
+    )
 
     for item in evidence_list:
 
         scores = item.get("scores", {})
 
-        contradiction_score = scores.get("contradiction", 0.0)
-
-        if contradiction_score < 0.80:
-            continue
+        contradiction_score = float(
+            scores.get("contradiction", 0.0)
+        )
 
         sentence = item.get("sentence", "")
         sentence_lower = sentence.lower()
 
-        # Identify observational or perspective-related statements
+        if not item.get("conflict_eligible", False):
+            continue
+
+        if contradiction_score < 0.80:
+            continue
+
+        # Check whether evidence discusses language classification.
+        has_language_classification = (
+            "programming language" in sentence_lower
+            and any(
+                term in sentence_lower
+                for term in language_level_terms
+            )
+        )
+
+        # Check whether evidence discusses hardware access.
+        has_hardware_context = any(
+            term in sentence_lower
+            for term in hardware_context_terms
+        )
+
+        # Exclude hardware-level statements that do not
+        # classify the programming language itself.
+        if (
+            claim_has_language_level
+            and has_hardware_context
+            and not has_language_classification
+        ):
+            continue
+
         contextual_indicators = [
             "appears to",
             "appear to",
@@ -50,9 +99,9 @@ def analyze_evidence_conflicts(verification_result):
             classification = "Potential Genuine Conflict"
 
             reason = (
-                "The NLI model identified strong contradiction. "
-                "Further semantic and factual assessment is "
-                "required before treating it as a genuine conflict."
+                "Strong NLI contradiction and subject-property "
+                "alignment were identified. Further factual "
+                "assessment is required."
             )
 
         conflicts.append({
@@ -60,7 +109,7 @@ def analyze_evidence_conflicts(verification_result):
             "source": item.get("source", "Unknown"),
             "title": item.get("title", "Unknown"),
             "contradiction_score": round(
-                float(contradiction_score), 4
+                contradiction_score, 4
             ),
             "classification": classification,
             "reason": reason
@@ -71,45 +120,3 @@ def analyze_evidence_conflicts(verification_result):
         "potential_conflicts": conflicts,
         "conflict_count": len(conflicts)
     }
-
-
-if __name__ == "__main__":
-
-    sample_result = {
-        "claim": "The Earth revolves around the Sun.",
-        "evidence": [
-            {
-                "sentence": (
-                    "From anywhere on Earth, the Sun appears "
-                    "to revolve around Earth once per day."
-                ),
-                "source": "Wikipedia",
-                "title": "Geocentrism",
-                "scores": {
-                    "entailment": 0.0424,
-                    "contradiction": 0.9264,
-                    "neutral": 0.0312
-                }
-            }
-        ]
-    }
-
-    report = analyze_evidence_conflicts(sample_result)
-
-    print("\nEVIDENCE CONFLICT ANALYSIS")
-    print("=" * 55)
-
-    print("Claim:", report["claim"])
-    print("Potential Conflicts:", report["conflict_count"])
-
-    for index, item in enumerate(
-        report["potential_conflicts"], start=1
-    ):
-
-        print(f"\nConflict {index}")
-        print("Sentence:", item["sentence"])
-        print("Contradiction Score:", item["contradiction_score"])
-        print("Classification:", item["classification"])
-        print("Reason:", item["reason"])
-
-    print("\n" + "=" * 55)
