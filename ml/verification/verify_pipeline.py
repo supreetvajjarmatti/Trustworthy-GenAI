@@ -221,6 +221,6 @@ def run_verification(claim):
 
 if __name__ == "__main__":
 
-    sample_claim = "Python is a low-level programming language."
+    sample_claim = "Java is better than Python."
 
     run_verification(sample_claim)
