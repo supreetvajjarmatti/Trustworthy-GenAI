@@ -1,6 +1,13 @@
 
+import re
+
 import spacy
 from transformers import pipeline
+
+
+# ---------------------------------------------------------
+# MODEL CONFIGURATION
+# ---------------------------------------------------------
 
 MODEL_NAME = "cross-encoder/nli-deberta-v3-base"
 
@@ -12,12 +19,112 @@ classifier = pipeline(
     tokenizer=MODEL_NAME
 )
 
+
+# ---------------------------------------------------------
+# VERIFICATION THRESHOLDS
+# ---------------------------------------------------------
+
 SUPPORT_THRESHOLD = 0.80
 CONTRADICTION_THRESHOLD = 0.80
 RELEVANCE_THRESHOLD = 0.40
 
 
+# ---------------------------------------------------------
+# COMPARATIVE CLAIM DETECTION
+# ---------------------------------------------------------
+
+COMPARATIVE_MARKERS = (
+    "more efficient than",
+    "less efficient than",
+    "more reliable than",
+    "less reliable than",
+    "more accurate than",
+    "less accurate than",
+    "more expensive than",
+    "less expensive than",
+    "faster than",
+    "slower than",
+    "better than",
+    "worse than"
+)
+
+LINKING_WORDS = {
+    "is", "are", "was", "were",
+    "be", "been", "being"
+}
+
+
+def detect_comparative_claim(claim):
+    """
+    Detect comparative statements and identify
+    the two entities being compared.
+
+    Example:
+        Java is better than Python.
+
+    Returns:
+        is_comparison
+        comparison_type
+        entities
+    """
+
+    claim_lower = claim.lower()
+
+    for marker in COMPARATIVE_MARKERS:
+
+        pattern = r"\b" + re.escape(marker) + r"\b"
+
+        match = re.search(pattern, claim_lower)
+
+        if not match:
+            continue
+
+        left_part = claim[:match.start()].strip()
+        right_part = claim[match.end():].strip()
+
+        # Remove linking verbs from the left side.
+        left_tokens = left_part.split()
+
+        while (
+            left_tokens
+            and left_tokens[-1].lower().strip(".,!?")
+            in LINKING_WORDS
+        ):
+            left_tokens.pop()
+
+        left_entity = " ".join(left_tokens).strip(
+            " .,!?;:"
+        )
+
+        right_entity = right_part.strip(
+            " .,!?;:"
+        )
+
+        entities = [
+            entity
+            for entity in [left_entity, right_entity]
+            if entity
+        ]
+
+        return {
+            "is_comparison": True,
+            "comparison_type": marker,
+            "entities": entities
+        }
+
+    return {
+        "is_comparison": False,
+        "comparison_type": None,
+        "entities": []
+    }
+
+
+# ---------------------------------------------------------
+# SENTENCE SPLITTING
+# ---------------------------------------------------------
+
 def split_sentences(text):
+
     doc = nlp(text)
 
     return [
@@ -27,13 +134,31 @@ def split_sentences(text):
     ]
 
 
+# ---------------------------------------------------------
+# CLAIM COMPONENT EXTRACTION
+# ---------------------------------------------------------
 
 def extract_claim_components(claim):
     """
-    Extract subject and property.
-    Handles copular sentences where a named entity
-    appears after a linking verb such as 'is'.
+    Extract subject and property terms from a factual claim.
+
+    Also identifies comparative claims separately so that
+    ordinary subject-property matching is not incorrectly
+    applied to comparisons.
     """
+
+    comparison = detect_comparative_claim(claim)
+
+    if comparison["is_comparison"]:
+
+        return {
+            "subject": set(),
+            "property": set(),
+            "property_phrase": [],
+            "is_comparison": True,
+            "comparison_type": comparison["comparison_type"],
+            "comparison_entities": comparison["entities"]
+        }
 
     doc = nlp(claim)
 
@@ -42,19 +167,26 @@ def extract_claim_components(claim):
     property_phrase = []
 
     nsubj_token = next(
-        (token for token in doc
-         if token.dep_ in {"nsubj", "nsubjpass"}),
+        (
+            token
+            for token in doc
+            if token.dep_ in {"nsubj", "nsubjpass"}
+        ),
         None
     )
 
     attr_token = next(
-        (token for token in doc
-         if token.dep_ == "attr"),
+        (
+            token
+            for token in doc
+            if token.dep_ == "attr"
+        ),
         None
     )
 
-    # Handle sentences such as:
+    # Handle claims such as:
     # The current Prime Minister of India is Narendra Modi.
+
     if (
         nsubj_token is not None
         and attr_token is not None
@@ -75,7 +207,6 @@ def extract_claim_components(claim):
 
     else:
 
-        # Existing extraction for ordinary claims.
         for token in doc:
 
             if token.dep_ in {"nsubj", "nsubjpass"}:
@@ -83,26 +214,36 @@ def extract_claim_components(claim):
                 subject_tokens.add(token)
 
                 subject_tokens.update(
-                    child for child in token.children
+                    child
+                    for child in token.children
                     if child.dep_ in {
-                        "compound", "amod", "nmod"
+                        "compound",
+                        "amod",
+                        "nmod"
                     }
                 )
 
                 for child in token.children:
+
                     if child.dep_ == "compound":
                         subject_tokens.update(child.children)
 
             if token.dep_ in {
-                "attr", "acomp", "oprd", "dobj"
+                "attr",
+                "acomp",
+                "oprd",
+                "dobj"
             }:
 
                 property_tokens.add(token)
 
                 property_tokens.update(
-                    child for child in token.children
+                    child
+                    for child in token.children
                     if child.dep_ in {
-                        "compound", "amod", "nmod"
+                        "compound",
+                        "amod",
+                        "nmod"
                     }
                 )
 
@@ -121,64 +262,16 @@ def extract_claim_components(claim):
     return {
         "subject": subject,
         "property": property_terms,
-        "property_phrase": property_phrase
+        "property_phrase": property_phrase,
+        "is_comparison": False,
+        "comparison_type": None,
+        "comparison_entities": []
     }
 
-    """
-    Extract subject and descriptive property
-    using spaCy dependency parsing.
-    """
 
-    doc = nlp(claim)
-
-    subject_tokens = set()
-    property_tokens = set()
-
-    for token in doc:
-
-        if token.dep_ in {"nsubj", "nsubjpass"}:
-
-            subject_tokens.add(token)
-
-            subject_tokens.update(
-                child for child in token.children
-                if child.dep_ in {"compound", "amod", "nmod"}
-            )
-
-            for child in token.children:
-                if child.dep_ == "compound":
-                    subject_tokens.update(child.children)
-
-        if token.dep_ in {
-            "attr", "acomp", "oprd", "dobj"
-        }:
-
-            property_tokens.add(token)
-
-            property_tokens.update(
-                child for child in token.children
-                if child.dep_ in {
-                    "compound", "amod", "nmod"
-                }
-            )
-
-    subject = {
-        token.lemma_.lower()
-        for token in subject_tokens
-        if token.is_alpha and not token.is_stop
-    }
-
-    property_terms = {
-        token.lemma_.lower()
-        for token in property_tokens
-        if token.is_alpha and not token.is_stop
-    }
-
-    return {
-        "subject": subject,
-        "property": property_terms
-    }
-
+# ---------------------------------------------------------
+# SUBJECT MATCHING
+# ---------------------------------------------------------
 
 def check_subject_match(sentence, subject_terms):
 
@@ -198,6 +291,9 @@ def check_subject_match(sentence, subject_terms):
     )
 
 
+# ---------------------------------------------------------
+# PROPERTY MATCHING
+# ---------------------------------------------------------
 
 def check_property_match(
     sentence,
@@ -222,10 +318,11 @@ def check_property_match(
             len(evidence_tokens) - phrase_length + 1
         ):
 
-            if evidence_tokens[
-                i:i + phrase_length
-            ] == property_phrase:
-
+            if (
+                evidence_tokens[
+                    i:i + phrase_length
+                ] == property_phrase
+            ):
                 return True
 
         return False
@@ -238,21 +335,9 @@ def check_property_match(
     )
 
 
-    if not property_terms:
-        return False
-
-    doc = nlp(sentence)
-
-    evidence_terms = {
-        token.lemma_.lower()
-        for token in doc
-        if token.is_alpha
-    }
-
-    return bool(
-        property_terms.intersection(evidence_terms)
-    )
-
+# ---------------------------------------------------------
+# CLAIM VERIFICATION
+# ---------------------------------------------------------
 
 def verify_claim(claim, evidence):
 
@@ -272,11 +357,64 @@ def verify_claim(claim, evidence):
     print("Subject terms:", subject_terms)
     print("Property terms:", property_terms)
 
-    # Verify every retrieved evidence sentence.
+    # -----------------------------------------------------
+    # COMPARATIVE CLAIM HANDLING
+    # -----------------------------------------------------
+
+    if components["is_comparison"]:
+
+        comparison_type = components["comparison_type"]
+        comparison_entities = components["comparison_entities"]
+
+        print("Comparison type:", comparison_type)
+        print("Comparison entities:", comparison_entities)
+
+        if comparison_type in {
+            "better than",
+            "worse than"
+        }:
+
+            reason = (
+                "The comparison is subjective and no measurable "
+                "evaluation criterion has been specified. "
+                "The system abstains rather than making an "
+                "unsupported comparison."
+            )
+
+        else:
+
+            reason = (
+                "A comparative claim was detected, but "
+                "comparison-specific verification using an "
+                "explicit measurable criterion is not yet "
+                "implemented. The system abstains rather than "
+                "applying ordinary factual-claim verification."
+            )
+
+        print("\nCOMPARISON VERIFICATION")
+        print("-----------------------")
+        print("Decision: Abstained")
+        print("Reason:", reason)
+
+        return {
+            "claim": claim,
+            "decision": "Abstained",
+            "reason": reason,
+            "support_score": 0.0,
+            "contradiction_score": 0.0,
+            "best_supporting_sentence": None,
+            "best_contradicting_sentence": None,
+            "evidence": []
+        }
+
+    # -----------------------------------------------------
+    # NLI-BASED EVIDENCE VERIFICATION
+    # -----------------------------------------------------
+
     for item in evidence:
 
         sentences = split_sentences(
-            item["snippet"]
+            item.get("snippet", "")
         )
 
         for sentence in sentences:
@@ -358,7 +496,6 @@ def verify_claim(claim, evidence):
                     )
 
                 }
-
             }
 
             sentence_results.append(result)
@@ -370,7 +507,10 @@ def verify_claim(claim, evidence):
             print("Alignment match:", alignment_match)
             print("Conflict eligible:", conflict_eligible)
 
-    # Handle empty evidence.
+    # -----------------------------------------------------
+    # EMPTY EVIDENCE CHECK
+    # -----------------------------------------------------
+
     if not sentence_results:
 
         return {
@@ -384,9 +524,13 @@ def verify_claim(claim, evidence):
             "evidence": []
         }
 
-    # Filter evidence using semantic relevance.
+    # -----------------------------------------------------
+    # SEMANTIC RELEVANCE FILTERING
+    # -----------------------------------------------------
+
     relevant_evidence = [
-        item for item in sentence_results
+        item
+        for item in sentence_results
         if item["relevance_score"] >= RELEVANCE_THRESHOLD
     ]
 
@@ -406,9 +550,13 @@ def verify_claim(claim, evidence):
             "evidence": sentence_results
         }
 
-    # Retain evidence matching both claim components.
+    # -----------------------------------------------------
+    # SUBJECT-PROPERTY ALIGNMENT
+    # -----------------------------------------------------
+
     aligned_evidence = [
-        item for item in relevant_evidence
+        item
+        for item in relevant_evidence
         if item["alignment_match"]
     ]
 
@@ -428,17 +576,17 @@ def verify_claim(claim, evidence):
             "evidence": sentence_results
         }
 
-    # Find strongest supporting evidence.
+    # -----------------------------------------------------
+    # SUPPORT AND CONTRADICTION SCORES
+    # -----------------------------------------------------
+
     best_support = max(
         aligned_evidence,
         key=lambda x: x["scores"]["entailment"]
     )
 
-    support_score = (
-        best_support["scores"]["entailment"]
-    )
+    support_score = best_support["scores"]["entailment"]
 
-    # Find strongest contradictory evidence.
     best_contradiction = max(
         aligned_evidence,
         key=lambda x: x["scores"]["contradiction"]
@@ -448,7 +596,10 @@ def verify_claim(claim, evidence):
         best_contradiction["scores"]["contradiction"]
     )
 
-    # Make a conservative verification decision.
+    # -----------------------------------------------------
+    # VERIFICATION DECISION
+    # -----------------------------------------------------
+
     if (
         support_score >= SUPPORT_THRESHOLD
         and contradiction_score >= CONTRADICTION_THRESHOLD
@@ -488,6 +639,26 @@ def verify_claim(claim, evidence):
             "for a reliable decision."
         )
 
+    # Only show a best sentence when it crosses the
+    # corresponding threshold. This avoids displaying a
+    # weak sentence as if it were meaningful evidence.
+
+    best_supporting_sentence = (
+        best_support["sentence"]
+        if support_score >= SUPPORT_THRESHOLD
+        else None
+    )
+
+    best_contradicting_sentence = (
+        best_contradiction["sentence"]
+        if contradiction_score >= CONTRADICTION_THRESHOLD
+        else None
+    )
+
+    # -----------------------------------------------------
+    # FINAL VERIFICATION REPORT
+    # -----------------------------------------------------
+
     return {
 
         "claim": claim,
@@ -505,11 +676,11 @@ def verify_claim(claim, evidence):
         ),
 
         "best_supporting_sentence": (
-            best_support["sentence"]
+            best_supporting_sentence
         ),
 
         "best_contradicting_sentence": (
-            best_contradiction["sentence"]
+            best_contradicting_sentence
         ),
 
         "evidence": sentence_results
