@@ -2,7 +2,7 @@
 
 **Project:** Trustworthy and Reliable Generative AI  
 **System:** Claim-Level Verification System  
-**Testing date:** 20 December 2026
+**Testing date:** 24 December 2026
 
 ## 1. Testing Objective
 
